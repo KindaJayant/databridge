@@ -24,3 +24,19 @@ Open http://127.0.0.1:3000. The browser runs the same pure function as the HTTP 
 3. For Alternate schema choose reference, customer_id and inr in that order. Export the preflight calculation as JSON.
 
 The browser keeps one previous snapshot in localStorage. This is a single-tab demo. Concurrent tabs can overwrite each other. Currency uses integer paise. The API calculates the proposed next ledger, leaving durable writes to the caller. It accepts unquoted comma-delimited text, 500 lines and up to 5,000 ledger entries. A production adapter would need tenant-scoped unique keys and transactional writes.
+
+## Durable local workflow
+
+Use Node 24 or newer for the SQLite command line. Each command opens the same local database, obtains a write reservation before reading the latest state, and commits one complete operation. RUN_DB selects a separate file. The public website and HTTP handler remain stateless on the server.
+
+```sh
+npm run record -- apply fixture.json
+npm run record -- apply fixture.json
+npm run record -- undo
+npm run record -- history
+npm run record -- show 1
+```
+
+A replay writes nothing. A conflict rolls back the entire batch. Undo creates a compensating entry and preserves the original audit record. Full snapshots trade disk space for simple recovery.
+
+The database contains raw inputs and results in plain text. Keep it local and use synthetic data. This single-operator tool has no tenant boundaries, tamper protection, remote backup or automated retention policy.
