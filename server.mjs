@@ -36,6 +36,7 @@ createServer(async (req, res) => {
       "/app.mjs",
       "/ui.mjs",
       "/engine.mjs",
+      "/settlement.mjs",
     ].includes(path)
   ) {
     res.writeHead(404);

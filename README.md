@@ -1,8 +1,40 @@
 # DataBridge
 
-[Try the demo](https://jayantsinghbisht.vercel.app/projects/databridge/) · [Portfolio](https://jayantsinghbisht.vercel.app/)
+**The orders total ₹295.20. The bank deposits total ₹295.20. Four payments still need review.**
 
-Map the columns, inspect exceptions and apply a batch to a local ledger.
+[Open the live comparison →](https://jayantsinghbisht.vercel.app/projects/databridge/) · [Matching logic](settlement.mjs) · [SQLite workflow](record.mjs) · [Tests](tests.mjs)
+
+DataBridge compares two payment exports locally. An operator can inspect exceptions, download a JSON report and separately validate a batch before importing it into a ledger.
+
+### Why matching totals can be misleading
+
+| Payment | Order | Bank | Exception |
+| --- | ---: | ---: | --- |
+| P-402 | ₹80.01 | ₹75.01 | ₹5 short |
+| P-404 | ₹40.00 | ₹45.00 | ₹5 extra |
+| P-405 | ₹25.00 | — | Missing deposit |
+| P-406 | — | ₹25.00 | Unrecognised deposit |
+
+The net difference is zero. Adding the absolute differences across IDs gives ₹60 of discrepancies. This measures how much needs investigation, **not** a ₹60 loss.
+
+### Try it in a minute
+
+1. Open **Show all payments** to see the two matches alongside the four exceptions.
+2. Expand **Compare two CSV files**. Change the account for P-401 on the bank side. The net stays zero, but a fifth exception appears.
+3. Choose **Load matching sample**, then download the comparison. The original inputs stay in your browser.
+
+The matcher indexes both exports by payment ID, then compares account and integer paise across their union. It runs in expected O(n + m) time and space. A duplicate ID makes a settlement ambiguous, so the comparison stops. The separate import workflow can safely skip an identical retry.
+
+### Where state lives
+
+| Interface | Persistence | Boundary |
+| --- | --- | --- |
+| Browser comparison | Memory | Two unquoted CSVs, 500 rows each, exact header payment,account,amount |
+| Browser ledger | Local storage | One previous snapshot, single tab |
+| HTTP preflight | Stateless | Caller supplies the ledger and handles persistence |
+| SQLite CLI | Local database | Transactional apply, replay, compensating undo and history |
+
+Use synthetic inputs. There is no bank connection, authentication or tenant isolation. The comparison never automatically posts to the ledger.
 
 ## Run and verify
 
@@ -21,7 +53,7 @@ Open http://127.0.0.1:3000. The browser runs the same pure function as the HTTP 
 
 1. The exceptions fixture has a conflicting transaction and a negative amount. Nothing can commit.
 2. Choose Corrected batch. Three unique payments total ₹230.20. Apply once, then inspect the replay count. Undo restores the previous ledger.
-3. For Alternate schema choose reference, customer_id and inr in that order. Export the preflight calculation as JSON.
+3. Choose New format and inspect the remapped columns. Export the preflight calculation as JSON.
 
 The browser keeps one previous snapshot in localStorage. This is a single-tab demo. Concurrent tabs can overwrite each other. Currency uses integer paise. The API calculates the proposed next ledger, leaving durable writes to the caller. It accepts unquoted comma-delimited text, 500 lines and up to 5,000 ledger entries. A production adapter would need tenant-scoped unique keys and transactional writes.
 

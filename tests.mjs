@@ -46,3 +46,28 @@ test("HTTP fixture and method handling", () => {
   handler({ method: "POST", body: {} }, res);
   assert.equal(res.code, 400);
 });
+import { compare } from "./settlement.mjs";
+import strict from "node:assert/strict";
+import check from "node:test";
+const sheet = "payment,account,amount\nA,C,10.01\nB,D,9.99";
+check("equal totals conceal underpayment and overpayment", () => {
+  const r = compare(sheet, "payment,account,amount\nB,D,10.00\nA,C,10.00");
+  strict.deepEqual([r.net, r.gross, r.matched], [0, 2, 0]);
+});
+check("check account, missing and extra records independent of order", () => {
+  const r = compare(sheet, "payment,account,amount\nX,D,9.99\nA,Z,10.01");
+  strict.deepEqual(
+    r.rows.map((x) => x.status),
+    ["Wrong account", "Unpaid", "Bank only"],
+  );
+  strict.equal(compare(sheet, sheet).matched, 2);
+});
+check("reject ambiguous or malformed sources", () => {
+  for (const s of [
+    sheet + "\nA,C,10.01",
+    sheet + "\nA,C,11",
+    sheet.replace("payment", "account"),
+    sheet.replace("10.01", "-1"),
+  ])
+    strict.throws(() => compare(sheet, s));
+});
