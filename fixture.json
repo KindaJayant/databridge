@@ -1,0 +1,3 @@
+{
+  "csv": "transaction,customer,amount\nP-401,C12,100.20\nP-402,C15,80.01\nP-401,C12,100.20"
+}
