@@ -20,8 +20,8 @@ The net difference is zero. Adding the absolute differences across IDs gives ₹
 ### Try it in a minute
 
 1. Open **Show all payments** to see the two matches alongside the four exceptions.
-2. Expand **Compare two CSV files**. Change the account for P-401 on the bank side. The net stays zero, but a fifth exception appears.
-3. Choose **Load matching sample**, then download the comparison. The original inputs stay in your browser.
+2. Click **Next issue** to walk through each discrepancy. Look for the two differences that cancel each other out.
+3. Choose **See corrected example**, then download the comparison. The original inputs stay in your browser.
 
 The matcher indexes both exports by payment ID, then compares account and integer paise across their union. It runs in expected O(n + m) time and space. A duplicate ID makes a settlement ambiguous, so the comparison stops. The separate import workflow can safely skip an identical retry.
 
@@ -51,7 +51,9 @@ Open http://127.0.0.1:3000. The browser runs the same pure function as the HTTP 
 
 ## Acceptance walkthrough
 
-1. The exceptions fixture has a conflicting transaction and a negative amount. Nothing can commit.
+Expand **Advanced** below the comparison.
+
+1. The invalid file has a conflicting transaction and a negative amount. Nothing can commit.
 2. Choose Corrected batch. Three unique payments total ₹230.20. Apply once, then inspect the replay count. Undo restores the previous ledger.
 3. Choose New format and inspect the remapped columns. Export the preflight calculation as JSON.
 
