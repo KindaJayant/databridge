@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests.mjs persistence.test.mjs",
+    "test": "node --test tests.mjs persistence.test.mjs recovery/test.mjs",
+    "test:crash": "node --test recovery/test.mjs",
     "start": "node server.mjs",
     "record": "node record.mjs"
   }
