@@ -1,0 +1,89 @@
+import { DatabaseSync } from 'node:sqlite';
+
+export function open(file) {
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+    CREATE TABLE IF NOT EXISTS jobs(
+      shop TEXT, payment TEXT, account TEXT NOT NULL, paise INTEGER NOT NULL,
+      state TEXT DEFAULT 'queued', attempts INTEGER DEFAULT 0,
+      available INTEGER DEFAULT 0, PRIMARY KEY(shop,payment));
+    CREATE TABLE IF NOT EXISTS events(
+      shop TEXT, event TEXT, payment TEXT, account TEXT, paise INTEGER,
+      PRIMARY KEY(shop,event));
+    CREATE TABLE IF NOT EXISTS audit(
+      seq INTEGER PRIMARY KEY, at INTEGER, shop TEXT, payment TEXT, action TEXT, detail TEXT);`);
+  return db;
+}
+function atomic(db, work) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+function log(db, job, action, detail = '') {
+  db.prepare('INSERT INTO audit(at,shop,payment,action,detail) VALUES(?,?,?,?,?)')
+    .run(Date.now(),job.shop,job.payment,action,detail);
+}
+export function valid(x) {
+  return x && ['shop','payment','account'].every(k=>typeof x[k] === 'string' &&
+    /^[A-Za-z0-9_-]{1,48}$/.test(x[k])) && Number.isSafeInteger(x.paise) &&
+    x.paise > 0 && x.paise <= 1000000000;
+}
+export function ingest(db, x) {
+  if (!valid(x) || typeof x.event !== 'string' || !/^[A-Za-z0-9_-]{1,48}$/.test(x.event))
+    return 'invalid';
+  return atomic(db, () => {
+    const old = db.prepare('SELECT * FROM events WHERE shop=? AND event=?').get(x.shop,x.event);
+    const job = db.prepare('SELECT * FROM jobs WHERE shop=? AND payment=?').get(x.shop,x.payment);
+    const changed = v => v && (v.account!==x.account || v.paise!==x.paise || v.payment!==x.payment);
+    if (!old) db.prepare('INSERT INTO events VALUES (?,?,?,?,?)')
+      .run(x.shop,x.event,x.payment,x.account,x.paise);
+    const status = changed(old) || changed(job) ? 'conflict' : job ? 'duplicate' : 'queued';
+    if(status==='queued') db.prepare('INSERT INTO jobs(shop,payment,account,paise) VALUES(?,?,?,?)')
+      .run(x.shop,x.payment,x.account,x.paise);
+    log(db,x,status,x.event);
+    return status;
+  });
+}
+// BEGIN IMMEDIATE serializes workers only for the claim. No lock spans the HTTP call.
+export function claim(db, now=Date.now(), lease=30000) {
+  return atomic(db,()=>{
+    const x=db.prepare(`UPDATE jobs SET attempts=attempts+1,state='sending',available=?
+      WHERE rowid=(SELECT rowid FROM jobs WHERE state IN ('queued','sending','retry')
+        AND available<=? ORDER BY available,rowid LIMIT 1) RETURNING *`).get(now+lease,now);
+    if(x) log(db,x,'sending',String(x.attempts));
+    return x;
+  });
+}
+export function settle(db,x,result,now=Date.now()) {
+  return atomic(db,()=>{
+    const state = result==='accepted'||result==='replayed' ? 'done' :
+      result==='rejected'||x.attempts>=5 ? 'review' : 'retry';
+    const changed=db.prepare(`UPDATE jobs SET state=?,available=?
+      WHERE shop=? AND payment=? AND state='sending' AND attempts=?`)
+      .run(state,now+1000*2**Math.min(x.attempts-1,5),x.shop,x.payment,x.attempts).changes;
+    if(changed) log(db,x,state,result);
+    return changed ? state : 'stale';
+  });
+}
+// The receiver owns a separate durable database. An HTTP retry cannot create a second credit.
+export function receive(db,x) {
+  if(!valid(x)) return 'rejected';
+  return atomic(db,()=>{
+    const old=db.prepare('SELECT account,paise FROM credits WHERE shop=? AND payment=?').get(x.shop,x.payment);
+    if(old) return old.account===x.account && old.paise===x.paise ? 'replayed' : 'rejected';
+    db.prepare('INSERT INTO credits VALUES(?,?,?,?)').run(x.shop,x.payment,x.account,x.paise);
+    return 'accepted';
+  });
+}
+export function bank(file) {
+  const db=new DatabaseSync(file);
+  db.exec(`PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;
+    CREATE TABLE IF NOT EXISTS credits(shop TEXT,payment TEXT,account TEXT,paise INTEGER,PRIMARY KEY(shop,payment))`);
+  return db;
+}

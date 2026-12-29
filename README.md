@@ -1,8 +1,16 @@
 # DataBridge
 
+**What happens when a payment succeeds and the worker crashes before recording success?**
+
+[Run the crash test](recovery/README.md) · [Inspect the worker](recovery/service.mjs) · [Review the transaction logic](recovery/store.mjs) · [Try the separate CSV comparison](https://jayantsinghbisht.vercel.app/projects/databridge/)
+
+The recovery exercise uses two HTTP services, independent SQLite databases and competing Node.js workers. Run `npm run test:crash` with Node 24 to send 100 deliveries for one synthetic ₹399 payment, interrupt the first worker and verify that the receiver credits the account once. The browser demo below covers reconciliation only.
+
+## Reconciling two payment files
+
 **The orders total ₹295.20. The bank deposits total ₹295.20. Four payments still need review.**
 
-[Open the live comparison →](https://jayantsinghbisht.vercel.app/projects/databridge/) · [Matching logic](settlement.mjs) · [SQLite workflow](record.mjs) · [Tests](tests.mjs)
+
 
 DataBridge compares two payment exports locally. An operator can inspect exceptions, download a JSON report and separately validate a batch before importing it into a ledger.
 
@@ -74,3 +82,4 @@ npm run record -- show 1
 A replay writes nothing. A conflict rolls back the entire batch. Undo creates a compensating entry and preserves the original audit record. Full snapshots trade disk space for simple recovery.
 
 The database contains raw inputs and results in plain text. Keep it local and use synthetic data. This single-operator tool has no tenant boundaries, tamper protection, remote backup or automated retention policy.
+
