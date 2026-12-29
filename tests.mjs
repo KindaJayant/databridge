@@ -71,3 +71,32 @@ check("reject ambiguous or malformed sources", () => {
   ])
     strict.throws(() => compare(sheet, s));
 });
+import { check as checkFact, examples, facts } from "./facts.mjs";
+test("source rows, unit conversions, period, entity and metric collisions", () => {
+  assert.equal(facts.length, 32);
+  for (const f of facts)
+    for (const [unit, m] of [
+      ["crore", 1],
+      ["million", 10],
+    ])
+      assert.equal(
+        checkFact([f.company, f.period, f.metric, f.value * m, unit].join("|"))
+          .label,
+        "Match",
+      );
+  assert.deepEqual(
+    examples.map((x) => checkFact(x).label),
+    [
+      "Mismatch",
+      "Mismatch",
+      "Mismatch",
+      "Match",
+      "Match",
+      "Mismatch",
+      "Review",
+      "Match",
+    ],
+  );
+  assert.equal(checkFact("Infosys|FY26|Revenue|178650|USD").label, "Review");
+  assert.equal(checkFact("Infosys|FY26|Revenue|1e4|crore").label, "Review");
+});
