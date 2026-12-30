@@ -69,3 +69,11 @@ The local crash test proves behaviour against a simulator. This separate read-on
 Set RAZORPAY_TEST_KEY_ID and RAZORPAY_TEST_KEY_SECRET in your local environment using a personal test account. Run `npm run verify:test -- pay_EXAMPLE order_EXAMPLE 39900` with actual test IDs and expected INR paise. Only test-prefixed keys are allowed. The command performs one GET and refuses redirects. Exit 0 means a matching captured payment with no refund, 1 means configuration error, and 2 means manual review. Never retry a charge based on that result.
 
 Automated checks use synthetic responses. Provider acceptance still needs a credentialed test against a known sandbox order.
+
+### Handling an outage
+
+New jobs take their arrival timestamp. Workers claim the earliest eligible timestamp, then row order. A new arrival cannot jump ahead of an overdue retry. For an unavailable receiver the four delays are 5, 10, 20 and 40 seconds, giving approximately 75 seconds before review. Lease expiry is separate.
+
+A conflicting delivery is logged and rejected. The original accepted instruction remains eligible. This assumes a trusted first instruction and is unsuitable for unauthenticated real transfers.
+
+For a transient review, compare the shop, payment, account and amount with the receiver. Stop on a conflict. After checking, run `node recovery/requeue.mjs SEQUENCE --receiver-checked` locally with the review audit sequence from /status and the same DATA_DIR. This grants one attempt using the original payment key. A rejected credit cannot be requeued this way. The worker retains lifetime attempt numbers so a stale response cannot settle the new attempt.

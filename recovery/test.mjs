@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {metrics,open,ingest,claim,settle,bank,receive} from './store.mjs';
+import {metrics,open,ingest,requeue,claim,settle,bank,receive} from './store.mjs';
 const sample={shop:'shop1',payment:'pay7',event:'evt1',account:'A',paise:39900};
 test('event retries, changed IDs and tenant boundaries',()=>{
   const db=open(':memory:');
@@ -21,18 +21,18 @@ test('event retries, changed IDs and tenant boundaries',()=>{
   db.close();
 });
 test('a late worker cannot undo a newer acknowledgement',()=>{
-  const db=open(':memory:');ingest(db,sample);
+  const db=open(':memory:');ingest(db,sample,0);
   const a=claim(db,0,10);assert.equal(claim(db,9),undefined);
   const b=claim(db,10,10);assert.equal(settle(db,b,'accepted'),'done');
   assert.equal(settle(db,a,'unavailable'),'stale');db.close();
 });
 test('outages back off then stop for review',()=>{
-  const db=open(':memory:');ingest(db,sample);
+  const db=open(':memory:');ingest(db,sample,0);
   let now=0;
   for(let i=1;i<=5;i++){
     const job=claim(db,now);assert.equal(job.attempts,i);
     assert.equal(settle(db,job,'unavailable',now),i===5?'review':'retry');
-    now+=1000*2**(i-1);assert.equal(claim(db,now-1),undefined);
+    now+=5000*2**(i-1);assert.equal(claim(db,now-1),undefined);
   }
   assert.equal(claim(db,now+1),undefined);db.close();
 });
@@ -100,7 +100,7 @@ test('crash between remote credit and local acknowledgement',{timeout:20000},asy
 
 test('five lost acknowledgements require review, even when no worker settles',()=>{
   const db=open(':memory:');
-  ingest(db,sample);
+  ingest(db,sample,0);
   let job;
   for(let i=0;i<5;i++)job=claim(db,i*10,10);
   assert.equal(metrics(db,49).expired,0);
@@ -109,5 +109,36 @@ test('five lost acknowledgements require review, even when no worker settles',()
   assert.equal(settle(db,job,'accepted'),'stale');
   assert.equal(metrics(db,51).counts.review,1);
   assert.equal(db.prepare("SELECT detail FROM audit ORDER BY seq DESC LIMIT 1").get().detail,'lease-expired');
+  db.close();
+});
+
+test('overdue retry precedes 500 new arrivals and survives a 15 second outage',()=>{
+  const db=open(':memory:');
+  ingest(db,sample,0);
+  assert.equal(settle(db,claim(db,0),'unavailable',0),'retry');
+  for(let i=0;i<500;i++)ingest(db,{...sample,payment:'later'+i,event:'late'+i},6000+i);
+  const retry=claim(db,15001);
+  assert.equal(retry.payment,sample.payment);
+  assert.equal(settle(db,retry,'accepted',15002),'done');
+  db.close();
+});
+test('operator can grant one extra try without reviving a stale lease',()=>{
+  const db=open(':memory:');ingest(db,sample,0);
+  let job;
+  for(let i=0;i<5;i++) job=claim(db,i*10,10);
+  claim(db,50,10);
+  const id=db.prepare("SELECT seq FROM audit WHERE action='review'").get().seq;
+  assert.equal(requeue(db,id,51),true);
+  assert.equal(requeue(db,id,51),false);
+  const next=claim(db,51);
+  assert.equal(settle(db,job,'accepted',52),'stale');
+  assert.equal(settle(db,next,'unavailable',53),'review');
+  assert.equal(requeue(db,id,54),false);
+  db.close();
+});
+test('rejected credits cannot be requeued',()=>{
+  const db=open(':memory:');ingest(db,sample,0);
+  settle(db,claim(db,0),'rejected');
+  assert.equal(requeue(db,db.prepare("SELECT max(seq) AS id FROM audit").get().id),false);
   db.close();
 });

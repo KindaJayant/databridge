@@ -35,7 +35,7 @@ export function valid(x) {
     /^[A-Za-z0-9_-]{1,48}$/.test(x[k])) && Number.isSafeInteger(x.paise) &&
     x.paise > 0 && x.paise <= 1000000000;
 }
-export function ingest(db, x) {
+export function ingest(db, x, now=Date.now()) {
   if (!valid(x) || typeof x.event !== 'string' || !/^[A-Za-z0-9_-]{1,48}$/.test(x.event))
     return 'invalid';
   return atomic(db, () => {
@@ -45,8 +45,8 @@ export function ingest(db, x) {
     if (!old) db.prepare('INSERT INTO events VALUES (?,?,?,?,?)')
       .run(x.shop,x.event,x.payment,x.account,x.paise);
     const status = changed(old) || changed(job) ? 'conflict' : job ? 'duplicate' : 'queued';
-    if(status==='queued') db.prepare('INSERT INTO jobs(shop,payment,account,paise) VALUES(?,?,?,?)')
-      .run(x.shop,x.payment,x.account,x.paise);
+    if(status==='queued') db.prepare('INSERT INTO jobs(shop,payment,account,paise,available) VALUES(?,?,?,?,?)')
+      .run(x.shop,x.payment,x.account,x.paise,now);
     log(db,x,status,x.event);
     return status;
   });
@@ -71,7 +71,7 @@ export function settle(db,x,result,now=Date.now()) {
       result==='rejected'||x.attempts>=5 ? 'review' : 'retry';
     const changed=db.prepare(`UPDATE jobs SET state=?,available=?
       WHERE shop=? AND payment=? AND state='sending' AND attempts=?`)
-      .run(state,now+1000*2**Math.min(x.attempts-1,5),x.shop,x.payment,x.attempts).changes;
+      .run(state,now+5000*2**Math.min(x.attempts-1,5),x.shop,x.payment,x.attempts).changes;
     if(changed) log(db,x,state,result);
     return changed ? state : 'stale';
   });
@@ -103,4 +103,23 @@ export function metrics(db,now=Date.now()) {
     count(*) FILTER (WHERE action='conflict') conflicts,
     count(*) FILTER (WHERE action='done' AND detail='replayed') replays FROM audit`).get();
   return {counts,expired,...audit};
+}
+
+// Re-open only transient failures after the receiver has been checked.
+// Use the review audit sequence as a single-use operator confirmation.
+export function requeue(db, reviewSeq, now=Date.now()){
+  return atomic(db,()=>{
+    const row=db.prepare(`SELECT a.shop,a.payment FROM audit a JOIN jobs j
+      ON a.shop=j.shop AND a.payment=j.payment
+      WHERE a.seq=? AND j.state='review' AND a.action='review'
+      AND a.detail IN ('unavailable','lease-expired')
+      AND NOT EXISTS(SELECT 1 FROM audit b WHERE b.shop=a.shop
+        AND b.payment=a.payment AND b.seq>a.seq AND b.action IN ('review','requeued','conflict'))`).get(reviewSeq);
+    if(!row) return false;
+    // Keep the lifetime attempt counter as the lease fence.
+    db.prepare("UPDATE jobs SET state='retry',available=? WHERE shop=? AND payment=?")
+      .run(now,row.shop,row.payment);
+    log(db,row,'requeued',String(reviewSeq));
+    return true;
+  });
 }
