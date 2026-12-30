@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests.mjs persistence.test.mjs recovery/test.mjs recovery/provider.test.mjs",
+    "test": "node --test tests.mjs persistence.test.mjs recovery/test.mjs recovery/provider.test.mjs recovery/webhook.test.mjs",
     "test:crash": "node --test recovery/test.mjs",
     "verify:test": "node recovery/provider.mjs",
     "start": "node server.mjs",
