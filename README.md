@@ -89,3 +89,24 @@ The database contains raw inputs and results in plain text. Keep it local and us
 [Try the claim checker](https://jayantsinghbisht.vercel.app/projects/databridge/#filings). Paste structured consolidated INR claims, one per line, with issuer, fiscal period, metric, number and unit separated by pipes. The checker normalises millions to crore and joins on the full issuer, period and metric. Unsupported keys go to review. A matching number on a different row is not evidence for the requested fact.
 
 The frozen reference set includes 21 [Infosys consolidated IFRS figures](https://www.infosys.com/investors/reports-filings/financials/profit-loss-data.html) and 11 [TCS earnings release figures](https://www.tcs.com/content/dam/tcs/investor-relations/financial-statements/2025-26/q4/IND%20AS/Press%20Release%20-%20INR.pdf). The example set contains deliberate errors. It does not estimate model accuracy. Source rows are manually transcribed, exact and limited to the periods listed. Run npm test to exercise the matcher, unit conversions and unsupported inputs.
+
+### What if the provider delivers the same webhook twice?
+
+The [test receiver](recovery/webhook.mjs) answers one question for one expected order. Has a matching capture already been recorded? The first match stores only the event ID, payment ID, order ID and integer amount. A duplicate returns the original acknowledgement even after restart. A second payment on that order requires review. No money moves.
+
+```mermaid
+flowchart LR
+  A[Raw event] --> B{Valid HMAC?}
+  B -->|No| C[Reject]
+  B -->|Yes| D[Check expected order and amount]
+  D -->|Previously recorded| E[Acknowledge replay]
+  D -->|New match| F[Fetch test payment]
+  F -->|Captured and unrefunded| G[Unique SQLite insert]
+  F -->|Unconfirmed| H[Hold for verification]
+```
+
+Run `node --test recovery/webhook.test.mjs` for a loopback HTTP test with a simulated provider. It changes one byte after signing, checks a refund, sends twelve concurrent copies and restarts the server. It does not establish provider connectivity.
+
+For a manual sandbox check, supply RAZORPAY_TEST_KEY_ID, RAZORPAY_TEST_KEY_SECRET, RAZORPAY_TEST_WEBHOOK_SECRET, TEST_ORDER_ID and TEST_AMOUNT_PAISE through your local environment. Use a separate webhook secret. Run `node recovery/webhook.mjs` and forward the original signed test POST to `http://127.0.0.1:4391/test/captured` with both Razorpay headers intact. The endpoint listens only on loopback. It records the first capture observation, never subsequent refund status. Keep this isolated from live traffic.
+
+[Signature and duplicate event guidance](https://razorpay.com/docs/webhooks/validate-test/)
