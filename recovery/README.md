@@ -61,3 +61,11 @@ After the worker exits, restart it with `node recovery/service.mjs worker`. The 
 The two databases never share a transaction. Delivery can occur more than once. A single credit depends on the receiver enforcing its unique key permanently. A provider without that contract needs a status lookup or manual investigation before retrying.
 
 This is a local failure exercise. Both HTTP services bind to loopback, trust synthetic input and expose the latest 100 entries. There is no authentication, provider signature verification, automatic repair for review items or audit retention policy. On the next claim after the fifth lease expires, the job moves to review. Inspect the receiver before any manual action. Keep these services off public networks.
+
+## Check a Razorpay test payment against an order
+
+The local crash test proves behaviour against a simulator. This separate read-only adapter checks a [Razorpay payment](https://razorpay.com/docs/api/payments/fetch-with-id/) against the order ID and amount from the merchant side. It cannot confirm bank settlement.
+
+Set RAZORPAY_TEST_KEY_ID and RAZORPAY_TEST_KEY_SECRET in your local environment using a personal test account. Run `npm run verify:test -- pay_EXAMPLE order_EXAMPLE 39900` with actual test IDs and expected INR paise. Only test-prefixed keys are allowed. The command performs one GET and refuses redirects. Exit 0 means a matching captured payment with no refund, 1 means configuration error, and 2 means manual review. Never retry a charge based on that result.
+
+Automated checks use synthetic responses. Provider acceptance still needs a credentialed test against a known sandbox order.
