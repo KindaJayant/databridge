@@ -1,5 +1,5 @@
 import {createServer} from 'node:http';
-import {open,ingest,claim,settle,bank,receive} from './store.mjs';
+import {metrics,open,ingest,claim,settle,bank,receive} from './store.mjs';
 import {setTimeout as pause} from 'node:timers/promises';
 import {join} from 'node:path';
 const dir=process.env.DATA_DIR || '.';
@@ -33,6 +33,7 @@ if(role==='worker'){
       res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});
       res.end(JSON.stringify(data));
     }
+    if(!receiver && req.method==='GET' && req.url==='/metrics')return send(200,metrics(db));
     if(req.method==='GET'&&req.url==='/status')return send(200,receiver?
       {credits:db.prepare('SELECT * FROM credits ORDER BY rowid DESC LIMIT 100').all()}:
       {jobs:db.prepare('SELECT * FROM jobs ORDER BY rowid DESC LIMIT 100').all(),
