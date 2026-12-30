@@ -100,3 +100,15 @@ test("source rows, unit conversions, period, entity and metric collisions", () =
   assert.equal(checkFact("Infosys|FY26|Revenue|178650|USD").label, "Review");
   assert.equal(checkFact("Infosys|FY26|Revenue|1e4|crore").label, "Review");
 });
+check("normalise valid grouping and case without guessing malformed amounts", () => {
+  for (const value of ["178,650", "1,78,650","178650"])
+    strict.equal(checkFact(`infosys | fy26 | REVENUE | ${value} | CRORE`).label,"Match");
+  for (const value of ["17,8650","1,,78,650","178650,"])
+    strict.equal(checkFact(`Infosys | FY26 | Revenue | ${value} | crore`).label,"Review");
+});
+check("parse quoted values and reject malformed imports", () => {
+  const csv = '"payment",account,amount,notes\r\n"A","C","10.01","one, ""two""\nend"';
+  strict.equal(analyze({csv}).totalPaise,1001);
+  strict.deepEqual(compare(sheet,sheet.replace("payment",'"payment"')),compare(sheet,sheet));
+  for (const bad of ['"a','a"','"a"b']) strict.throws(()=>analyze({csv:"a,b,c\n"+bad+",C,1"}));
+});

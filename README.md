@@ -37,7 +37,7 @@ The matcher indexes both exports by payment ID, then compares account and intege
 
 | Interface | Persistence | Boundary |
 | --- | --- | --- |
-| Browser comparison | Memory | Two unquoted CSVs, 500 rows each, exact header payment,account,amount |
+| Browser comparison | Memory | Two CSVs, 500 rows each, exact header payment,account,amount |
 | Browser ledger | Local storage | One previous snapshot, single tab |
 | HTTP preflight | Stateless | Caller supplies the ledger and handles persistence |
 | SQLite CLI | Local database | Transactional apply, replay, compensating undo and history |
@@ -65,7 +65,7 @@ Expand **Advanced** below the comparison.
 2. Choose Corrected batch. Three unique payments total ₹230.20. Apply once, then inspect the replay count. Undo restores the previous ledger.
 3. Choose New format and inspect the remapped columns. Export the preflight calculation as JSON.
 
-The browser keeps one previous snapshot in localStorage. This is a single-tab demo. Concurrent tabs can overwrite each other. Currency uses integer paise. The API calculates the proposed next ledger, leaving durable writes to the caller. It accepts unquoted comma-delimited text, 500 lines and up to 5,000 ledger entries. A production adapter would need tenant-scoped unique keys and transactional writes.
+The browser keeps one previous snapshot in localStorage. This is a single-tab demo. Concurrent tabs can overwrite each other. Currency uses integer paise. The API calculates the proposed next ledger, leaving durable writes to the caller. It accepts CSV with quoted fields, escaped quotes and embedded newlines, 500 records and up to 5,000 ledger entries. A production adapter would need tenant-scoped unique keys and transactional writes.
 
 ## Durable local workflow
 
