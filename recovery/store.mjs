@@ -7,6 +7,7 @@ export function open(file) {
       shop TEXT, payment TEXT, account TEXT NOT NULL, paise INTEGER NOT NULL,
       state TEXT DEFAULT 'queued', attempts INTEGER DEFAULT 0,
       available INTEGER DEFAULT 0, PRIMARY KEY(shop,payment));
+    CREATE INDEX IF NOT EXISTS job_state ON jobs(state,available);
     CREATE TABLE IF NOT EXISTS events(
       shop TEXT, event TEXT, payment TEXT, account TEXT, paise INTEGER,
       PRIMARY KEY(shop,event));
@@ -53,6 +54,10 @@ export function ingest(db, x) {
 // BEGIN IMMEDIATE serializes workers only for the claim. No lock spans the HTTP call.
 export function claim(db, now=Date.now(), lease=30000) {
   return atomic(db,()=>{
+    // A dead worker never calls settle. Bound expired leases too.
+    const expired=db.prepare(`UPDATE jobs SET state='review'
+      WHERE state='sending' AND attempts>=5 AND available<=? RETURNING shop,payment`).all(now);
+    for(const row of expired) log(db,row,'review','lease-expired');
     const x=db.prepare(`UPDATE jobs SET attempts=attempts+1,state='sending',available=?
       WHERE rowid=(SELECT rowid FROM jobs WHERE state IN ('queued','sending','retry')
         AND available<=? ORDER BY available,rowid LIMIT 1) RETURNING *`).get(now+lease,now);
@@ -86,4 +91,16 @@ export function bank(file) {
   db.exec(`PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS credits(shop TEXT,payment TEXT,account TEXT,paise INTEGER,PRIMARY KEY(shop,payment))`);
   return db;
+}
+
+// Keep payment references, accounts and tenant IDs out of monitoring.
+export function metrics(db,now=Date.now()) {
+  const counts={queued:0,sending:0,retry:0,review:0,done:0};
+  for(const row of db.prepare('SELECT state,count(*) n FROM jobs GROUP BY state').all())
+    counts[row.state]=row.n;
+  const expired=db.prepare("SELECT count(*) n FROM jobs WHERE state='sending' AND available<=?").get(now).n;
+  const audit=db.prepare(`SELECT count(*) FILTER (WHERE action='duplicate') duplicates,
+    count(*) FILTER (WHERE action='conflict') conflicts,
+    count(*) FILTER (WHERE action='done' AND detail='replayed') replays FROM audit`).get();
+  return {counts,expired,...audit};
 }

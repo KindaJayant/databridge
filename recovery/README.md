@@ -12,6 +12,22 @@ From the repository root with Node 24, run `npm run test:crash`. No dependencies
 4. Start two workers. After the original lease expires, one claims the payment again. The bank recognises the key and returns its previous outcome.
 5. Check the final ledger. The test fails unless it contains one ₹399 credit and the inbox records a replay.
 
+## Five local runs on 30 December 2026
+
+Each run used new SQLite files, Node 26.13.0, loopback HTTP, a 650 ms lease and 100 simultaneous deliveries for **one** payment. All five runs ended with 99 duplicates, one replay and one credit each. The conflict probe was sent separately.
+
+| Measurement | Median across five runs | Range |
+| --- | ---: | ---: |
+| Time until all 100 inbox responses arrived | 156 ms | 150–164 ms |
+| Client latency at the 95th percentile within each burst | 122 ms | 118–128 ms |
+| Starting replacement workers to observing completion | 726 ms | 722–726 ms |
+
+Recovery includes waiting for the lease and polling every 100 ms. This measures duplicate handling on one machine. It cannot predict throughput for distinct payments or a remote provider. Run `npm run test:crash` to print a new sample.
+
+### Monitoring and intervention
+
+Read `GET /metrics` on the inbox for aggregate state counts, expired leases, duplicate and conflict totals, and successful replays. Counters reflect retained audit history. The endpoint scans that history, so avoid high-frequency polling. A growing expired count suggests workers have stalled. A review item needs a receiver lookup by shop and payment before any further transfer. A late acknowledgement cannot change a reviewed job.
+
 ## Run by hand
 
 Use a fresh throwaway directory for both databases. From the repository root, run each command in a separate terminal with the same DATA_DIR. The default is the current directory.
@@ -44,4 +60,4 @@ After the worker exits, restart it with `node recovery/service.mjs worker`. The 
 
 The two databases never share a transaction. Delivery can occur more than once. A single credit depends on the receiver enforcing its unique key permanently. A provider without that contract needs a status lookup or manual investigation before retrying.
 
-This is a local failure exercise. Both HTTP services bind to loopback, trust synthetic input and expose the latest 100 entries. There is no authentication, provider signature verification, automatic repair for review items or audit retention policy. Repeated hard crashes can reclaim expired leases beyond the normal retry limit. Keep these services off public networks.
+This is a local failure exercise. Both HTTP services bind to loopback, trust synthetic input and expose the latest 100 entries. There is no authentication, provider signature verification, automatic repair for review items or audit retention policy. On the next claim after the fifth lease expires, the job moves to review. Inspect the receiver before any manual action. Keep these services off public networks.

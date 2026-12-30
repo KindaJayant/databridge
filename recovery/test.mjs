@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {open,ingest,claim,settle,bank,receive} from './store.mjs';
+import {metrics,open,ingest,claim,settle,bank,receive} from './store.mjs';
 const sample={shop:'shop1',payment:'pay7',event:'evt1',account:'A',paise:39900};
 test('event retries, changed IDs and tenant boundaries',()=>{
   const db=open(':memory:');
@@ -62,13 +62,24 @@ test('crash between remote credit and local acknowledgement',{timeout:20000},asy
   const url='http://127.0.0.1:';
   const post=x=>fetch(url+port+'/events',{method:'POST',body:JSON.stringify(x)}).then(r=>r.json());
   const status=p=>fetch(url+p+'/status').then(r=>r.json());
-  const replies=await Promise.all(Array.from({length:100},(_,i)=>post({...sample,event:'ev'+(i%10)})));
+  const times=[];
+  const before=performance.now();
+  const timed=async x=>{
+    const start=performance.now();
+    const reply=await post(x);
+    times.push(performance.now()-start);
+    return reply;
+  };
+  const replies=await Promise.all(Array.from({length:100},(_,i)=>timed({...sample,event:'ev'+(i%10)})));
+  const batchMs=performance.now()-before;
+  times.sort((a,b)=>a-b);
   assert.equal(replies.filter(x=>x.status==='queued').length,1);
   assert.equal(replies.filter(x=>x.status==='duplicate').length,99);
   assert.equal((await post({...sample,paise:1})).status,'conflict');
   const [exit]=await once(start('worker','--crash-after-credit'),'exit');assert.equal(exit,42);
   assert.equal((await status(port)).jobs[0].state,'sending');
   assert.equal((await status(env.BANK_PORT)).credits.length,1);
+  const restart=performance.now();
   start('worker');start('worker');
   let recovered;
   for(let i=0;i<80;i++){
@@ -81,5 +92,22 @@ test('crash between remote credit and local acknowledgement',{timeout:20000},asy
   assert.equal(recovered.jobs[0].attempts,2);
   assert.equal(recovered.audit[0].detail,'replayed');
   assert.equal(credits.length,1);assert.equal(credits[0].paise,sample.paise);
-  console.log(JSON.stringify({deliveries:100,duplicates:99,crashExit:exit,attempts:recovered.jobs[0].attempts,credits:credits.length,paise:credits[0].paise,receipt:recovered.audit[0].detail}));
+  const recoveryMs=performance.now()-restart;
+  const report=await fetch(url+port+'/metrics').then(r=>r.json());
+  assert.deepEqual(report,{counts:{queued:0,sending:0,retry:0,review:0,done:1},expired:0,duplicates:99,conflicts:1,replays:1});
+  console.log(JSON.stringify({batchMs,p50:times[49],p95:times[94],recoveryMs,deliveries:100,duplicates:99,crashExit:exit,attempts:recovered.jobs[0].attempts,credits:credits.length,paise:credits[0].paise,receipt:recovered.audit[0].detail}));
+});
+
+test('five lost acknowledgements require review, even when no worker settles',()=>{
+  const db=open(':memory:');
+  ingest(db,sample);
+  let job;
+  for(let i=0;i<5;i++)job=claim(db,i*10,10);
+  assert.equal(metrics(db,49).expired,0);
+  assert.equal(metrics(db,50).expired,1);
+  assert.equal(claim(db,50,10),undefined);
+  assert.equal(settle(db,job,'accepted'),'stale');
+  assert.equal(metrics(db,51).counts.review,1);
+  assert.equal(db.prepare("SELECT detail FROM audit ORDER BY seq DESC LIMIT 1").get().detail,'lease-expired');
+  db.close();
 });
